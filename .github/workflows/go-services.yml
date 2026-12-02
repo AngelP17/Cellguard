@@ -6,9 +6,6 @@ on:
       - "go/**"
       - ".github/workflows/go-services.yml"
   pull_request:
-    paths:
-      - "go/**"
-      - ".github/workflows/go-services.yml"
 
 jobs:
   verify:

@@ -8,7 +8,7 @@ flowchart LR
   RCC --> GCLS["Go Classifier (/classify)"]
   BE --> GATE["Release Gate (200 / 423)"]
   API --> INC["Incident Creation"]
-  GATE --> AUD["Audit Logs"]
+  API --> AUD["Audit rows on selected mutations"]
   INC --> AUD
 
   RSCH["Rails AgentScheduler + Sidekiq"] --> API

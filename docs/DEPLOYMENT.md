@@ -1,6 +1,6 @@
 # Docker Deployment
 
-CellGuard ships a production-ready Dockerfile that works with any Docker-compatible runtime (Docker, Podman, containerd, ECS, Fly.io, Render, Railway, etc.). The image bundles the Rails web app and Sidekiq worker entrypoints; the Go classifier and Go agent-runner are separate small images.
+The Dockerfile describes a Rails image. The gate proof runs Rails directly with PostgreSQL and Redis. Cloud deployment and the production container lifecycle are separate from that proof.
 
 ## Runtime topology
 

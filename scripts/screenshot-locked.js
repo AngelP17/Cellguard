@@ -4,29 +4,25 @@
 const { chromium } = require('playwright');
 const path = require('path');
 const fs = require('fs');
-const { execSync } = require('child_process');
 
 const BASE = process.env.BASE_URL || 'http://127.0.0.1:3456';
-const OUT = path.resolve(__dirname, '..', 'screenshots');
+const OUT = path.resolve(__dirname, '..', 'docs/media');
 
-function seedLocked() {
-  console.log('[locked] seeding full xyOps degradation for evidence panels...');
-  try {
-    execSync(`curl -s -X POST '${BASE}/api/inject-failures' -H 'Content-Type: application/json' -d '{"shard":"shard-default","queue":"default","minutes":5,"error_rate":0.15,"total":2000,"p95_latency_ms":650}' > /dev/null 2>&1 || true`, { stdio: 'ignore' });
-    execSync(`curl -s -X POST '${BASE}/api/evaluate' -H 'Content-Type: application/json' -d '{"shard":"shard-default","window_minutes":60}' > /dev/null 2>&1 || true`, { stdio: 'ignore' });
-    // Confirm via runner (ensures budget + links)
-    const summary = execSync(`cd ${__dirname}/.. && RBENV_VERSION=3.3.0 rbenv exec bundle exec rails runner '
-      b=Shard.find_by(name:"shard-default")&.error_budget;
-      puts "locked_seed: open=#{b&.release_gate_open} runs=#{XyopsWorkflowRun.failed.count} snaps=#{XyopsSnapshot.count}"
-    ' 2>&1 | tail -1`, { stdio: 'pipe', timeout: 30000 });
-    const check = execSync(`curl -s '${BASE}/api/release-gate/check?shard=shard-default'`, { encoding: 'utf8', timeout: 10000 });
-    const allowed = JSON.parse(check).allowed;
-    if (allowed !== false) {
-      throw new Error(`locked seed failed: expected allowed=false, got ${allowed}; ${summary.toString().trim()}`);
-    }
-  } catch (e) {
-    console.error('[locked] seed failed:', e.message);
-    process.exit(1);
+async function seedLocked() {
+  const shard = 'shard-default';
+  const steps = [
+    ['/api/inject-failures', { shard, queue: 'default', minutes: 5, error_rate: 0.15, total: 2000, p95_latency_ms: 650 }],
+    ['/api/evaluate', { shard, window_minutes: 60 }]
+  ];
+  for (const [route, body] of steps) {
+    const response = await fetch(new URL(route, BASE), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    });
+    if (!response.ok) throw new Error(`${route} returned HTTP ${response.status}`);
+  }
+  const gate = await fetch(new URL('/api/release-gate/check?shard=shard-default', BASE));
+  if (gate.status !== 423 || (await gate.json()).allowed !== false) {
+    throw new Error('The demo gate must return HTTP 423 before capturing the locked dashboard.');
   }
 }
 
@@ -47,7 +43,7 @@ async function waitForLockedUI(page) {
 
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
-  seedLocked();
+  await seedLocked();
   const browser = await chromium.launch({ headless: true, args: ['--disable-gpu'] });
   const context = await browser.newContext({ viewport: { width: 1440, height: 1200 }, deviceScaleFactor: 2, reducedMotion: 'reduce', colorScheme: 'dark' });
   const page = await context.newPage();

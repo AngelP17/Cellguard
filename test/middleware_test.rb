@@ -25,12 +25,15 @@ end
 
 class RateLimitMiddlewareTest < ActionDispatch::IntegrationTest
   setup do
+    @previous_demo = ENV["ALLOW_DEMO_ENDPOINTS"]
+    @previous_token = ENV["CELLGUARD_TOKEN"]
     ENV["ALLOW_DEMO_ENDPOINTS"] = nil
     ENV["CELLGUARD_TOKEN"] = "test-token-rl"
   end
 
   teardown do
-    ENV["ALLOW_DEMO_ENDPOINTS"] = nil
+    ENV["ALLOW_DEMO_ENDPOINTS"] = @previous_demo
+    ENV["CELLGUARD_TOKEN"] = @previous_token
   end
 
   test "unauthenticated audit-logs requests are rate limited" do

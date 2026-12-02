@@ -13,7 +13,7 @@ This document mirrors the authoritative runtime contract from [`/AGENTS.md`](../
 - Safety:
   - chaos actions only in development or with `ALLOW_DEMO_ENDPOINTS=true`
   - privileged mutations require `X-CELLGUARD-TOKEN` in production
-  - full execution audit trail in `agent_executions` and `audit_logs`
+  - execution and request records in `agent_executions` and `audit_logs`
 
 ## Execution path
 

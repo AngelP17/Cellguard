@@ -47,68 +47,15 @@ jobs:
           ruby-version: "3.3"
           bundler-cache: true
 
-      - name: Prepare DB
-        run: |
-          bundle exec rails db:prepare
+      - name: Verify gate, simulated remediation and audit evidence
+        run: make proof
 
-      - name: Start deterministic classifier stub
-        run: |
-          cat > classifier_stub.rb <<'RUBY'
-          require "webrick"
-          require "json"
+      - name: Run Rails tests
+        run: bundle exec rails test
 
-          server = WEBrick::HTTPServer.new(
-            Port: 8081,
-            BindAddress: "127.0.0.1",
-            AccessLog: [],
-            Logger: WEBrick::Log.new($stderr, WEBrick::Log::WARN)
-          )
-
-          server.mount_proc "/classify" do |req, res|
-            payload = JSON.parse(req.body)
-            error_rate = payload["error_rate"].to_f
-            p95 = payload["p95_latency_ms"].to_i
-            is_violation = (error_rate >= 0.12) || (p95 >= 800)
-            action = is_violation ? "alert" : "noop"
-            reason = is_violation ? "burning_error_budget" : "healthy"
-
-            res["Content-Type"] = "application/json"
-            res.body = JSON.dump({
-              "is_violation" => is_violation,
-              "action" => action,
-              "reason" => reason
-            })
-          end
-
-          trap("INT") { server.shutdown }
-          server.start
-          RUBY
-
-          ruby classifier_stub.rb &
-
-      - name: Start Rails server
-        run: |
-          bundle exec rails server -p 3000 -b 127.0.0.1 &
-
-      - name: Baseline gate should be OPEN (200)
-        run: |
-          sleep 5
-          code=$(curl -s -o out.json -w "%{http_code}" "http://127.0.0.1:3000/api/release-gate/check?shard=shard-default")
-          cat out.json
-          test "$code" = "200"
-
-      - name: Inject failures + evaluate
-        run: |
-          curl -s -X POST "http://127.0.0.1:3000/api/inject-failures" \
-            -H 'Content-Type: application/json' \
-            -d '{"shard":"shard-default","queue":"default","minutes":5,"error_rate":0.20,"total":2000,"p95_latency_ms":650}' > /dev/null
-
-          curl -s -X POST "http://127.0.0.1:3000/api/evaluate" \
-            -H 'Content-Type: application/json' \
-            -d '{"shard":"shard-default","window_minutes":60}' | jq .
-
-      - name: Gate must be LOCKED (423)
-        run: |
-          code=$(curl -s -o out.json -w "%{http_code}" "http://127.0.0.1:3000/api/release-gate/check?shard=shard-default")
-          cat out.json
-          test "$code" = "423"
+      - name: Upload gate evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-proof
+          path: artifacts/latest/proof.json
