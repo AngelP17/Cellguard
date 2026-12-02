@@ -78,7 +78,7 @@ flowchart TB
 
 1. **Gate is the source of truth.** `POST /api/release-gate/check` is the only path CI calls. It must be deterministic given the same inputs.
 2. **Chaos is opt-in.** Chaos endpoints and the `chaos_orchestrator` agent require `ALLOW_DEMO_ENDPOINTS=true` or development mode. Never auto-enable in production.
-3. **All mutations are audited.** `release-gate/override`, `chaos/*`, `agents/:name/toggle`, `agents/:name/run`, `incidents/*` mutations, and `evaluate` all write to `audit_logs` with actor, method, path, IP, and timestamp.
+3. **Record an audit row for privileged mutations.** `release-gate/override`, `chaos/*`, `agents/:name/toggle`, `agents/:name/run`, `incidents/*` mutations, and `evaluate` call the audit helper. Successful writes capture actor, method, path, IP, and timestamp. The helper logs an insert failure and continues.
 4. **Token-guarded mutations.** Outside of development/demo, privileged endpoints require `X-CELLGUARD-TOKEN`. `GET` endpoints (`healthz`, `readyz`, `status`, `release-gate/check`, `agents/status`, `agents/activity`) are public.
 5. **No raw exception leakage.** All API errors return structured JSON (`{ error, message }`). Production never echoes exception messages.
 
@@ -176,7 +176,7 @@ Event families:
 
 - `agent_executions` - runtime history and outcomes per agent
 - `agent_configs` - mutable runtime overrides for agent toggles
-- `audit_logs` - immutable audit trail of privileged operations
+- `audit_logs` - database records for observed privileged operations; the database does not enforce immutability
 - `incidents` - classifier-driven incident records
 - `error_budgets` - per-shard SLO budget state
 - `job_stats` - ingested operational metrics
@@ -285,7 +285,7 @@ curl -X POST http://localhost:3000/api/agents/chaos_orchestrator/toggle \
 - `storage/` - Active Storage (unused by default)
 - `vendor/bundle/` - bundled gems
 - `node_modules/` - JS deps
-- `screenshots/` - generated evidence
+- `docs/media/` - generated evidence
 
 ## Design & Frontend Conventions (flagship mission control / exec demo / incident command)
 
@@ -302,8 +302,8 @@ The visible product experience must credibly read as **mission control** (dashbo
 - **Preserve exactly:** all actions (run eval/gameday/heal/override/agent toggle/run, incident ack/resolve/escalate/note, demo steps, chaos buttons), WS feeds, modals, audit on mutations, token guards (bypass in demo), gate 200/423 semantics.
 - **Icons:** expand `heroicons_helper.rb` (inline SVG) when new evidence panels need them; no gem.
 - **Motion:** existing CSS + data-gsap (shell); respect reduced-motion. No new libs.
-- **Screenshots (generated evidence, replace only after verification):** `npm run screenshot:open` owns `screenshots/dashboard-open.png` and `screenshots/dashboard-mobile.png`; `npm run screenshot:locked` owns `screenshots/dashboard-locked.png`; `npm run screenshots` owns landing and incidents desktop/mobile only; `make go-ui-smoke` writes `tmp/ui-dashboard.png`. BASE_URL=http://127.0.0.1:3000 when needed. Never let a generic dashboard capture overwrite canonical open/locked evidence.
-- **Visual inspection (mandatory before docs update):** use `view_image` on `screenshots/*.png` and `tmp/ui-*.png`. Verify: first viewport signals/composition present, open vs locked distinct, no overlap/cut text/unreadable controls/empty flagship panels, mobile usable (no h-scroll, touch targets), matches accepted design targets (session images from planning or equivalent), high evidence density but scannable.
+- **Screenshots (generated evidence, replace only after verification):** `npm run screenshot:open` owns `docs/media/dashboard-open.png` and `docs/media/dashboard-mobile.png`; `npm run screenshot:locked` owns `docs/media/dashboard-locked.png`; `npm run screenshots` owns landing and incidents desktop/mobile only; `make go-ui-smoke` writes `tmp/ui-dashboard.png`. BASE_URL=http://127.0.0.1:3000 when needed. Never let a generic dashboard capture overwrite canonical open/locked evidence.
+- **Visual inspection (mandatory before docs update):** use `view_image` on `docs/media/*.png` and `tmp/ui-*.png`. Verify: first viewport signals/composition present, open vs locked distinct, no overlap/cut text/unreadable controls/empty flagship panels, mobile usable (no h-scroll, touch targets), matches accepted design targets (session images from planning or equivalent), high evidence density but scannable.
 - Update `README.md` (screenshots section text only) and this `AGENTS.md` **only after** new screenshots pass inspection + tests/gameday.
 
 **Files for frontend work:**

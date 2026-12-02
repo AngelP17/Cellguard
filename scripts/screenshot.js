@@ -9,7 +9,7 @@ const fs = require('fs');
 const { execSync } = require('child_process');
 
 const BASE = process.env.BASE_URL || 'http://127.0.0.1:3456';
-const OUT = path.resolve(__dirname, '..', 'screenshots');
+const OUT = path.resolve(__dirname, '..', 'docs/media');
 
 const TARGETS = [
   { name: 'incidents', url: '/incidents', waitFor: 'text=xyOps Evidence' },

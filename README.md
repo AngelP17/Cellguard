@@ -1,349 +1,56 @@
 # CellGuard
 
-> Self-hosted reliability control plane that governs operational workflows with SLO-aware release gates, autonomous reliability agents, chaos engineering, and audit-ready incident response.
+CellGuard evaluates job failures and error budgets, then tells a deployment caller whether a release can proceed.
 
-[![CI Gate Proof](https://github.com/AngelP17/Cellguard/actions/workflows/gate-proof.yml/badge.svg)](https://github.com/AngelP17/Cellguard/actions/workflows/gate-proof.yml)
+**Maturity:** Local Rails prototype with a PostgreSQL-backed xyOps simulator. The gate returns a policy decision; the caller enforces it.
 
-**CellGuard turns xyOps from an automation platform into a governed reliability system.**
+## 60-second quickstart
 
-In flagship mode, CellGuard runs on top of **xyOps**, your local execution fabric for jobs, workflows, monitoring, alerting, and automation. xyOps executes and observes. CellGuard decides what is safe, enforces policy, triggers remediation, and proves every action.
+With the Ruby bundle installed and local PostgreSQL and Redis services running, use a dedicated test database:
 
-Together they form a complete, zero-cost, self-hosted reliability operating system.
+```bash
+export DATABASE_URL=postgres://postgres:postgres@localhost:5432/cellguard_test
+export REDIS_URL=redis://localhost:6379/1
+make proof
+```
 
-CellGuard evaluates live SLO and workflow evidence, blocks risky deployments with `HTTP 423 Locked`, coordinates autonomous reliability agents (budget_guard, healing, incident_response, chaos_orchestrator), and records every privileged action in an immutable cross-system audit trail.
+For first-time installation and the interactive dashboard, follow [CONTRIBUTING.md](CONTRIBUTING.md). No xyOps installation, cloud account or paid API is required for the proof.
+
+## Proof
+
+`make proof` exercises the Rails request stack in a test transaction. It checks an open gate, injects synthetic job failures, verifies the HTTP 423 response and its failed-job evidence, runs a simulated remediation, supplies fresh healthy job observations and verifies HTTP 200. It also checks the persisted audit actor, action and remediation run ID. Remediation alone does not erase prior job failures.
+
+![Gate proof recorded in a local terminal](docs/media/gate.gif)
+
+[Download the terminal recording](docs/media/gate.cast) · [Dashboard captured with simulated data](docs/media/dashboard-open.png) · [Claims and evidence](docs/CLAIMS.md)
+
+![CellGuard dashboard with local simulator data](docs/media/dashboard-open.png)
+
+Inspect `artifacts/latest/proof.json` for the outcome of each executed step. The Gate Proof workflow publishes this file on pull requests.
+
+## Architecture
 
 ```mermaid
 flowchart LR
-    U["Operator or CI"] --> API["CellGuard API"]
-    API --> BG["Release Gate"]
-    API --> CH["Chaos Service"]
-    API --> EV["Budget Evaluator"]
-    CH --> RD["Redis / Infra Target"]
-    EV --> DB["Postgres"]
-    AG["Agent Scheduler"] --> SQ["Sidekiq"]
-    SQ --> AGT["Agents"]
-    AGT --> API
-    UI["Dashboard + WebSocket Activity"] --> API
+    CI[Deployment caller] --> Gate[Rails gate endpoint]
+    Gate --> Budget[PostgreSQL error budget]
+    Eval[Evaluation endpoint] --> Budget
+    Eval --> Classifier[Local classifier stub or Go service]
+    Worker[Sidekiq scheduler] --> Jobs[Enabled agent jobs]
+    Jobs --> Adapter[xyOps adapter]
+    Adapter --> Sim[Local simulator]
+    Adapter --> Remote[Configured xyOps server]
 ```
 
----
+The gate request reads the current budget, refreshing stale evaluations. Evaluation and remediation write database records. The default classifier and simulator paths used by the proof run locally. The remote xyOps path needs a separately configured server and credentials. [Architecture](ARCHITECTURE.md) · [xyOps adapter](docs/xyops.md)
 
-## Flagship Demo (Closed-Loop Governance)
+## Limitations
 
-```bash
-ALLOW_DEMO_ENDPOINTS=true CLASSIFIER_STUB=true bin/run-all
-```
+- The proof uses synthetic observations. It measures gate behavior, not recovery time on physical equipment.
+- Audit rows are ordinary PostgreSQL records. Database writers can update or remove them. Some write failures are logged and the request continues.
+- Scheduled agent dispatch requires a Sidekiq worker and Redis. Chaos is disabled by default. The proof invokes the simulator directly and does not partition a host or run a destructive drill.
+- Hosting and operating a deployment can incur costs. CI exercises the local configuration; deployment to a particular cloud provider is a separate integration.
 
-Then:
+## Contributing
 
-```bash
-# Full gameday: xyOps degradation, CellGuard context, 423 lock, remediation, reopen, audit
-make gameday
-```
-
-The dashboard and Operations Fabric panel show the complete working loop:
-
-```mermaid
-flowchart LR
-    A["xyOps runs workflow"] --> B["Latency and error degradation"]
-    B --> C["Alert, job context, and snapshot emitted"]
-    C --> D["CellGuard ingests operational evidence"]
-    D --> E["SLO evaluation with xyOps penalty"]
-    E --> F["Release gate locks: HTTP 423"]
-    F --> G["Incident created with evidence links"]
-    G --> H["Healing agent requests remediation"]
-    H --> I["xyOps remediation completes"]
-    I --> J["CellGuard re-evaluates healthy signal"]
-    J --> K["Release gate reopens: HTTP 200"]
-    K --> L["Audit trail links decision, incident, and remediation"]
-```
-
-Open the dashboard at <http://localhost:3000/dashboard> to see the Operations Fabric, rich gate evidence, and cross-system proof.
-
----
-
-## UI Entry Points
-
-| Path | Purpose |
-|------|---------|
-| `/` | Landing page with live gate snapshot |
-| `/dashboard` | Command dashboard |
-| `/incidents` | Incident triage workspace |
-| `/runbooks/:slug` | Runbook viewer |
-
----
-
-## Screenshots
-
-Screenshots below use one command-system language: the same dark control-plane palette, emerald governance accent, red locked state, mono evidence, compact panels, and DB-backed xyOps proof. The set is intentionally small so the README shows one coherent product, not a gallery of unrelated states.
-
-### Landing: Product Proof
-Live reliability OS signals above the fold: gate state, burn, budget, xyOps fabric, active agents, and audit.
-
-![Landing desktop](./screenshots/landing-desktop.png)
-
-### Dashboard: Open Gate
-Command cockpit with release gate, fabric evidence, agent status, and audit context in one viewport.
-
----
-
-**Regeneration:** After UI changes run `npm run screenshot:open`, `npm run screenshot:locked`, `npm run screenshots`, plus `make go-ui-smoke`. `screenshot:open` owns `dashboard-open.png` and `dashboard-mobile.png`; `screenshot:locked` owns `dashboard-locked.png`; `screenshots` owns landing and incidents. Always inspect new PNGs before committing. See AGENTS.md for frontend done-when criteria.
-
-## Architecture (CellGuard governs xyOps)
-
-```mermaid
-flowchart TB
-    subgraph UI["CellGuard UI (Hotwire)"]
-        direction TB
-        D["Dashboard, Release Gate with xyOps evidence, Agents"]
-        I["Incidents with xyOps panel, Audit cross-system"]
-    end
-
-    subgraph CP["CellGuard Control Plane"]
-        direction TB
-        SLO["SLO & Error Budget Engine (workflow-aware)"]
-        GE["Gate Engine (xyops signals accelerate burn/lock)"]
-        AE["Agent Engine (healing triggers xyops remediation safely)"]
-        AD["xyOps Adapter (client, ingestor, remediation_runner)"]
-    end
-
-    subgraph XY["xyOps Execution Fabric"]
-        WF["Jobs, Workflows, Monitoring, Alerts, Snapshots"]
-        NOTE["(simulated in demo via Xyops::Simulator; real self-hosted in prod)"]
-    end
-
-    UI --> CP
-    CP --> XY
-
-    style UI fill:#0f172a,stroke:#64748b,color:#e2e8f0
-    style CP fill:#1e2937,stroke:#64748b,color:#e2e8f0
-    style XY fill:#0f172a,stroke:#64748b,color:#e2e8f0
-```
-
-**Division of responsibility**
-
-| Layer                    | CellGuard owns                                      | xyOps owns                                      |
-|--------------------------|-----------------------------------------------------|-------------------------------------------------|
-| Reliability intelligence | SLOs, error budgets, release gates, lock decisions  | Operational context (jobs, workflows, alerts)   |
-| Safety policy            | Gate rules, agent guardrails, full audit trail      | Workflow execution constraints                  |
-| Incident response        | State, severity, runbooks, audit linkage            | Job history, server snapshots, alert context    |
-| Automation               | budget_guard, healing, incident_response, chaos     | Cross-system workflows, scheduled automation    |
-| Proof                    | "Why did the gate lock?"                            | "What was running, where, and what changed?"    |
-
-**CellGuard governs xyOps.** xyOps runs the work. CellGuard makes the automations safe, SLO-aware, auditable, and release-impacting.
-
-## Functional Proof
-
-This README reflects a verified local system, not a static mockup. The proof path is:
-
-```mermaid
-flowchart LR
-    T["Rails, Go classifier, and Go runner tests"] --> S["Local stack boot"]
-    S --> G["make gameday"]
-    G --> L["Gate opens, locks at 423, then reopens"]
-    L --> U["UI smoke and screenshot regeneration"]
-    U --> R["README screenshots refreshed from generated artifacts"]
-```
-
----
-
-## Local Development
-
-### Prerequisites
-- Ruby `3.3.0`
-- Bundler `2.5.x`
-- PostgreSQL `16`
-- Redis (local or container)
-
-### One-Command Start
-
-```bash
-ALLOW_DEMO_ENDPOINTS=true CLASSIFIER_STUB=true bin/run-all
-```
-
-This starts Rails web + Sidekiq worker + scheduler with the in-process Ruby classifier stub.
-
-### Three-Terminal Mode
-
-Terminal 1 (Web):
-```bash
-bin/dev
-```
-
-Terminal 2 (Workers):
-```bash
-bundle exec sidekiq -C config/sidekiq.yml
-```
-
-Terminal 3 (Go classifier on :8081):
-```bash
-make go-classifier-run
-```
-
-### Reset demo state
-
-```bash
-make reset-demo
-make enable-chaos-orchestrator   # optional, default disabled for safety
-```
-
----
-
-## Production Docker Deployment
-
-The app ships a production-ready Dockerfile. See [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md) for full instructions.
-
-Minimal example:
-
-```bash
-docker build -t cellguard-web .
-docker run -d --name cellguard-web -p 3000:3000 \
-  -e DATABASE_URL=postgres://cellguard:secret@db:5432/cellguard_production \
-  -e REDIS_URL=redis://redis:6379/0 \
-  -e SECRET_KEY_BASE=$(openssl rand -hex 64) \
-  -e CELLGUARD_TOKEN=$(openssl rand -hex 32) \
-  -e CLASSIFIER_URL=http://classifier:8081 \
-  cellguard-web
-```
-
-Required env vars: `DATABASE_URL`, `REDIS_URL`, `SECRET_KEY_BASE`, `CELLGUARD_TOKEN`, `CLASSIFIER_URL`.
-
-Optional: `ALLOW_DEMO_ENDPOINTS` (dev/demo only), `GIT_SHA` (audit trail), agent toggles.
-
----
-
-## Verification
-
-### Tests
-
-```bash
-bundle exec rails test          # Rails test suite
-make go-classifier-test         # Go classifier tests
-make go-agent-runner-test       # Go agent-runner tests
-```
-
-### Game Day Proof
-
-```bash
-make gameday
-```
-
-This deterministic script proves the policy enforcement: gate starts open, faults are injected, evaluation runs, gate locks to 423, heal restores it.
-
-### UI Evidence
-
-```bash
-make go-ui-smoke
-```
-
-Renders the dashboard and saves `tmp/ui-dashboard.png`.
-
-### Health Checks
-
-```bash
-curl -s http://localhost:3000/api/healthz   # liveness
-curl -s http://localhost:3000/api/readyz    # readiness (DB + Redis + Sidekiq + classifier)
-curl -s http://localhost:3000/api/status    # detailed status with version
-```
-
----
-
-## API Reference
-
-### Public (no token required)
-
-| Endpoint | Purpose |
-|----------|---------|
-| `GET /api/healthz` | Liveness probe |
-| `GET /api/readyz` | Readiness probe |
-| `GET /api/status` | Detailed status with version |
-| `GET /api/release-gate/check` | CI gate check (200 open / 423 locked) |
-| `GET /api/agents/status` | Agent enablement and execution counts |
-| `GET /api/agents/activity?limit=20` | Recent agent execution feed |
-
-### Privileged (require `X-CELLGUARD-TOKEN` in production)
-
-| Endpoint | Purpose |
-|----------|---------|
-| `POST /api/release-gate/override` | Audited manual override |
-| `POST /api/evaluate` | Trigger budget evaluation + classification |
-| `POST /api/ingest/job-stat` | Ingest operational metrics |
-| `POST /api/inject-failures` | Demo: simulate failures (demo mode only) |
-| `POST /api/chaos/partition` | Inject network partition (demo mode only) |
-| `POST /api/chaos/heal` | Recover from chaos (demo mode only) |
-| `GET /api/audit-logs` | Read audit trail |
-| `POST /api/incidents/:id/acknowledge` | Acknowledge incident |
-| `POST /api/incidents/:id/resolve` | Resolve incident |
-| `POST /api/incidents/:id/escalate` | Escalate incident |
-| `POST /api/incidents/:id/note` | Add note to incident |
-| `POST /api/agents/run-all` | Run all enabled agents (async by default) |
-| `POST /api/agents/:name/run` | Run a specific agent |
-| `POST /api/agents/:name/toggle` | Enable/disable an agent |
-
----
-
-## Security & Governance
-
-- All gate overrides, chaos operations, agent toggles, and incident lifecycle mutations write to `audit_logs` with actor, method, path, IP, and timestamp.
-- Privileged endpoints require `X-CELLGUARD-TOKEN` outside of development/demo.
-- Chaos endpoints require `ALLOW_DEMO_ENDPOINTS=true` or development mode.
-- Autonomous agents have safety guards (business hours, budget checks, incident awareness).
-- No raw exception messages leak from API endpoints in production mode.
-- See [AGENTS.md](./AGENTS.md) for the complete safety model and invariant contract.
-
----
-
-## Documentation
-
-- [AGENTS.md](./AGENTS.md) - Architecture, commands, safety model, done-when criteria
-- [docs/AGENTS.md](./docs/AGENTS.md) - Agent runtime contract
-- [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md) - Production Docker deployment
-- [docs/runbooks/](./docs/runbooks/) - Operational runbooks (gameday, etc.)
-
----
-
-## Troubleshooting
-
-### `bundle exec rails test` fails with `ActiveRecord::NoEnvironmentInSchemaError`
-
-Run migrations first:
-```bash
-bundle exec rails db:setup
-```
-
-### Gate stays open after `make gameday`
-
-Check the classifier response:
-```bash
-curl -s -X POST http://localhost:3000/api/evaluate \
-  -H "Content-Type: application/json" \
-  -d '{"shard":"shard-default","window_minutes":60}'
-```
-
-If `is_violation` is `false`, the injected error rate was below the SLO threshold. Increase `error_rate` in the inject call.
-
-### Sidekiq scheduler not running
-
-Verify the scheduler is registered:
-```bash
-bundle exec sidekiq -C config/sidekiq.yml
-```
-
-Check `config/sidekiq.yml` for the `scheduler` block. The scheduler runs every 60s by default.
-
-### Privileged endpoint returns 401
-
-Set the token:
-```bash
-export CELLGUARD_TOKEN=your-secret-token
-curl -X POST http://localhost:3000/api/release-gate/override \
-  -H "X-CELLGUARD-TOKEN: $CELLGUARD_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"shard":"shard-default","actor":"you","justification":"reason"}'
-```
-
----
-
-## License
-
-MIT
+Start with the [contributor guide](CONTRIBUTING.md), the [claim ledger](docs/CLAIMS.md) and [good first issues](https://github.com/AngelP17/Cellguard/labels/good%20first%20issue). Security reports belong in the [private reporting process](SECURITY.md).

@@ -18,3 +18,5 @@
 /go/agent-runner/runner
 /go/ui-smoke/ui-smoke
 *.exe
+
+/artifacts/latest/

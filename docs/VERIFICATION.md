@@ -1,6 +1,6 @@
 # Verification
 
-This document lists the exact commands, expected output, and acceptance criteria for verifying a CellGuard deployment end-to-end. Run these in order. Each step is independent and can be re-run on a live system.
+This document lists the exact commands, expected output, and acceptance criteria for verifying a CellGuard deployment end-to-end. Run these in order. Run the game day and failure injection only in a disposable demo. For the transactional request proof, run `make proof` against the test database.
 
 ```mermaid
 flowchart TD
@@ -132,11 +132,11 @@ make go-ui-smoke
 
 Manual verification of responsive layouts. Reference artifacts (latest run):
 
-- `screenshots/landing-desktop.png` and `screenshots/landing-mobile.png` (executive product proof)
-- `screenshots/dashboard-open.png` (gate open, SLO compliant)
-- `screenshots/dashboard-locked.png` (gate locked, error budget exhausted)
-- `screenshots/dashboard-mobile.png` (mobile open-gate command cockpit)
-- `screenshots/incidents-desktop.png` and `screenshots/incidents-mobile.png`
+- `docs/media/landing-desktop.png` and `docs/media/landing-mobile.png` (executive product proof)
+- `docs/media/dashboard-open.png` (gate open, SLO compliant)
+- `docs/media/dashboard-locked.png` (gate locked, error budget exhausted)
+- `docs/media/dashboard-mobile.png` (mobile open-gate command cockpit)
+- `docs/media/incidents-desktop.png` and `docs/media/incidents-mobile.png`
 
 To regenerate after UI changes:
 

@@ -29,7 +29,7 @@ flowchart TD
 
 ## Recommended execution
 
-Single command:
+The CI gate check uses `make proof` in a dedicated test database. The interactive game day below resets demo state. Use it only against your own disposable demo.
 
 ```bash
 make gameday
