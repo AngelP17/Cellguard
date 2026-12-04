@@ -6,6 +6,40 @@ require "timeout"
 class AuditLockOrderTest < ActiveSupport::TestCase
   self.use_transactional_tests = false
 
+  test "a standalone gate refresh holds budget locks through the decision write" do
+    shard = Shard.create!(name: "gate-lock-#{SecureRandom.hex(4)}")
+    shard.create_error_budget!(
+      slo_target: 0.999,
+      window_days: 30,
+      window_start: 1.day.ago,
+      budget_consumed: 0,
+      budget_remaining: 1,
+      current_burn_rate: 0,
+      release_gate_open: true,
+      evaluated_at: 1.hour.ago
+    )
+    connection = Shard.connection
+    refute connection.transaction_open?
+    observed = []
+    listener = lambda do |*args|
+      sql = args.last.fetch(:sql)
+      if sql.match?(/FOR UPDATE/i) && sql.match?(/"(shards|error_budgets)"/)
+        observed << [sql.include?('"shards"') ? :shard_lock : :budget_lock, connection.transaction_open?]
+      elsif sql.match?(/\AUPDATE "error_budgets"/i)
+        observed << [:budget_write, connection.transaction_open?]
+      end
+    end
+
+    ActiveSupport::Notifications.subscribed(listener, "sql.active_record") do
+      assert ReleaseGate.budget_for!(shard).release_gate_open?
+    end
+
+    assert_equal [[:shard_lock, true], [:budget_lock, true], [:budget_write, true]], observed
+    refute connection.transaction_open?
+  ensure
+    shard&.destroy!
+  end
+
   test "evaluation and an audited agent write do not deadlock" do
     shard = Shard.create!(name: "lock-order-#{SecureRandom.hex(4)}")
     shard.create_error_budget!(
