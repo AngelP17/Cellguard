@@ -20,7 +20,8 @@ class AddTamperEvidenceToAuditLogs < ActiveRecord::Migration[7.1]
           action: row.action,
           justification: row.justification,
           prev_digest: previous,
-          metadata: metadata
+          metadata: metadata,
+          created_at: row.created_at
         )
         signature = OpenSSL::HMAC.hexdigest("SHA256", AuditLog.signing_key, digest)
         row.update_columns(

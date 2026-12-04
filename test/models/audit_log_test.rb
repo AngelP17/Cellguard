@@ -36,6 +36,26 @@ class AuditLogTest < ActiveSupport::TestCase
     assert_equal "second", AuditLog.find(second.id).justification
   end
 
+  test "stored timestamps and metadata round trip in the versioned record framing" do
+    row = AuditLog.record!(
+      shard: @shard,
+      actor: "operator",
+      action: "annotated",
+      justification: "First line\nSecond line",
+      metadata: { z: ["two", "three"], a: 1 }
+    ).reload
+
+    ts = row.created_at.to_time.getutc.iso8601(6)
+    encoded = JSON.generate([
+      "cellguard.audit.record.v1",
+      1, @shard.id, "operator", "annotated", "First line\nSecond line", "",
+      { "a" => 1, "z" => ["two", "three"] }, ts
+    ])
+    assert_equal Digest::SHA256.hexdigest(encoded), row.record_digest
+    assert row.authentic?
+    assert AuditLog.chain_intact?(@shard)
+  end
+
   test "a different signing key fails verification" do
     ENV["CELLGUARD_AUDIT_HMAC_KEY"] = "a" * 32
     row = AuditLog.record!(shard: @shard, actor: "operator", action: "signed", justification: "origin", metadata: {})

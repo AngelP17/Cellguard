@@ -49,8 +49,8 @@ The gate request reads the current budget, refreshing stale evaluations. Evaluat
 ## Limitations
 
 - The proof uses synthetic observations. It measures gate behavior, not recovery time on physical equipment.
-- Audit rows are HMAC-signed and hash-chained in PostgreSQL. A changed field or a missing row fails verification. The database does not run a separate immutable ledger, and a superuser can still delete rows.
-- Critical audit insert failures roll the privileged write back and return HTTP 503. The request does not report success without a stored audit row.
+- Audit rows are authenticated with an HMAC and hash-chained in PostgreSQL. Verification detects edits to signed fields (including recorded time) and gaps inside the retained chain. Detecting loss of the newest rows needs a separately trusted checkpoint, which is not provided.
+- For privileged API writes wrapped in the same database transaction, an audit insert failure rolls the write back and returns HTTP 503. Docker and remote workflow actions are not part of that transaction.
 - Scheduled agent dispatch requires a Sidekiq worker and Redis. The worker test runs all four agents through `AgentRunJob` without waiting for the 60-second clock. Chaos is disabled by default. The proof does not partition a host or run a destructive drill.
 - The disposable deploy proof uses a local container. Hosting that container in a paid cloud account is a separate integration.
 

@@ -5,7 +5,7 @@ class AuditLog < ApplicationRecord
 
   belongs_to :shard
 
-  validates :actor, :action, :justification, :sequence, :record_digest, :signature, presence: true
+  validates :actor, :action, :justification, :created_at, :sequence, :record_digest, :signature, presence: true
   validates :sequence, uniqueness: { scope: :shard_id }
 
   before_validation :seal!, on: :create
@@ -40,6 +40,7 @@ class AuditLog < ApplicationRecord
   end
 
   def self.chain_intact?(shard)
+    # Without an external checkpoint this verifies only the retained prefix.
     previous = ""
     expected = 1
     where(shard: shard).order(:sequence).each do |row|
@@ -52,16 +53,19 @@ class AuditLog < ApplicationRecord
     true
   end
 
-  def self.payload_digest(sequence:, shard_id:, actor:, action:, justification:, prev_digest:, metadata:)
-    payload = [
+  def self.payload_digest(sequence:, shard_id:, actor:, action:, justification:, prev_digest:, metadata:, created_at:)
+    # Frame typed fields separately and bind the timestamp to the authenticated record.
+    payload = JSON.generate([
+      "cellguard.audit.record.v1",
       sequence.to_i,
       shard_id.to_i,
       actor.to_s,
       action.to_s,
       justification.to_s,
       prev_digest.to_s,
-      canonical_json(metadata)
-    ].join("\n")
+      normalize(metadata || {}),
+      created_at&.to_time&.getutc&.iso8601(6)
+    ])
     Digest::SHA256.hexdigest(payload)
   end
 
@@ -94,7 +98,8 @@ class AuditLog < ApplicationRecord
       action: action,
       justification: justification,
       prev_digest: prev_digest.to_s,
-      metadata: metadata
+      metadata: metadata,
+      created_at: created_at
     )
     return false unless self.class.same_secret?(record_digest, expected)
 
@@ -118,6 +123,7 @@ class AuditLog < ApplicationRecord
 
     lock_chain!
     previous = self.class.where(shard_id: shard_id).order(sequence: :desc).pick(:sequence, :record_digest)
+    self.created_at ||= Time.current
     self.sequence = previous&.first.to_i + 1
     self.prev_digest = previous&.last.to_s
     self.metadata = JSON.parse(self.class.canonical_json(metadata))
@@ -128,7 +134,8 @@ class AuditLog < ApplicationRecord
       action: action,
       justification: justification,
       prev_digest: prev_digest,
-      metadata: metadata
+      metadata: metadata,
+      created_at: created_at
     )
     self.signature = OpenSSL::HMAC.hexdigest("SHA256", self.class.signing_key, record_digest)
   end
