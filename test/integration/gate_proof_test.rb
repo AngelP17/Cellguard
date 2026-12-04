@@ -65,6 +65,8 @@ class GateProofTest < ActionDispatch::IntegrationTest
       assert_equal "xyops_remediation_triggered", row.action
       assert_equal "proof-operator", row.actor
       assert_equal @remediation.fetch(:run_id), row.metadata.dig("result", "run_id")
+      assert row.authentic?
+      assert AuditLog.chain_intact?(shard)
       assert_equal 2, shard.audit_logs.where(action: "evaluation_run").count
     end
   ensure

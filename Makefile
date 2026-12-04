@@ -92,8 +92,12 @@ enable-chaos-orchestrator:
 disable-chaos-orchestrator:
 	$(RAILS_RUNNER) 'AgentConfig.toggle!("chaos_orchestrator", false); puts "chaos_orchestrator disabled"'
 
-.PHONY: proof
+.PHONY: proof deploy-proof
 proof:
 	@rm -f artifacts/latest/proof.json
 	RAILS_ENV=test $(BUNDLE) exec rails db:prepare
 	RAILS_ENV=test CLASSIFIER_STUB=true ALLOW_DEMO_ENDPOINTS=true GATE_PROOF_PATH=artifacts/latest/proof.json $(BUNDLE) exec rails test test/integration/gate_proof_test.rb
+
+deploy-proof:
+	RAILS_ENV=test $(BUNDLE) exec rails db:prepare
+	RAILS_ENV=test CLASSIFIER_STUB=true ALLOW_DEMO_ENDPOINTS=true $(BUNDLE) exec rails test test/integration/gated_deploy_test.rb

@@ -8,7 +8,7 @@ module Xyops
   # This is what turns "CellGuard detects" into the closed loop:
   #   detect -> propose -> operator/agent approves -> xyops executes -> CellGuard verifies -> gate reopens
   class RemediationRunner
-    include Api::RequestAudit if defined?(Api::RequestAudit)
+    class ExecutionError < StandardError; end
 
     def initialize(client: nil, shard: nil, actor: "healing")
       @client = client || Xyops::Client.new
@@ -26,36 +26,16 @@ module Xyops
       params = params.with_indifferent_access
       shard_name = params[:shard] || @shard&.name || "shard-default"
       shard = Shard.find_by(name: shard_name)
+      justification ||= "CellGuard healing requested xyops remediation"
 
       approval_required = (require_approval && !demo_mode? && !force)
-
       if approval_required
-        # Record the request as pending for operator / future approve flow.
-        # This is the hardened "ask for permission" path.
-        audit_meta = {
-          xyops: true,
-          workflow: workflow_name,
-          params: params,
-          status: "approval_required",
-          mode: "real"
-        }
-        audit_id = nil
-        if shard
-          begin
-            audit = AuditLog.create!(
-              shard: shard,
-              actor: @actor,
-              action: "xyops_remediation_approval_required",
-              justification: justification || "CellGuard healing requested xyops remediation; approval required",
-              metadata: audit_meta
-            )
-            audit_id = audit.id
-          rescue StandardError => e
-            Rails.logger.warn("[Xyops::RemediationRunner] pending audit failed: #{e.message}")
-          end
-        end
-
-        # Link a pending marker so UI/agents see it on the incident
+        audit = record_audit!(
+          shard,
+          "xyops_remediation_approval_required",
+          justification,
+          { xyops: true, workflow: workflow_name, params: params.to_h, status: "approval_required", mode: "real" }
+        )
         if (inc = Incident.active.where(shard: shard).order(created_at: :desc).first)
           XyopsJobLink.create!(
             incident: inc,
@@ -63,63 +43,63 @@ module Xyops
             details: { workflow: workflow_name, status: "approval_required", requested_by: @actor, at: Time.current.iso8601 }
           )
         end
-
-        return { status: "approval_required", workflow: workflow_name, reason: "operator_approval_pending", audit_log_id: audit_id }
+        return { status: "approval_required", workflow: workflow_name, reason: "operator_approval_pending", audit_log_id: audit.id }
       end
 
-      # Execute path (demo auto or explicit force/approved)
-      result = @client.trigger_remediation!(
-        workflow: workflow_name,
-        payload: params.merge(shard: shard_name, approval_token: @actor)
+      record_audit!(
+        shard,
+        "xyops_remediation_requested",
+        justification,
+        { xyops: true, workflow: workflow_name, params: params.to_h, status: "requested" }
       )
 
-      # Persist the linkage + audit
-      audit_meta = {
-        xyops: true,
-        workflow: workflow_name,
-        params: params,
-        result: result,
-        mode: demo_mode? ? "demo" : "remote",
-        approved: true
-      }
-
-      audit_id = nil
-      if shard
-        begin
-          audit = AuditLog.create!(
-            shard: shard,
-            actor: @actor,
-            action: "xyops_remediation_triggered",
-            justification: justification || "CellGuard healing agent requested safe remediation workflow (approved)",
-            metadata: audit_meta
-          )
-          audit_id = audit.id
-        rescue StandardError => e
-          Rails.logger.warn("[Xyops::RemediationRunner] audit failed: #{e.message}")
-        end
+      result = execute_client!(shard, workflow_name, params)
+      status = result.to_h.with_indifferent_access[:status].to_s
+      if status == "error"
+        record_audit!(
+          shard,
+          "xyops_remediation_failed",
+          justification,
+          { xyops: true, workflow: workflow_name, status: "error" }
+        )
+        raise ExecutionError, "remediation execution failed"
       end
 
+      audit = record_audit!(
+        shard,
+        "xyops_remediation_triggered",
+        justification || "CellGuard healing agent requested safe remediation workflow (approved)",
+        {
+          xyops: true,
+          workflow: workflow_name,
+          params: params.to_h,
+          result: result,
+          mode: demo_mode? ? "demo" : "remote",
+          approved: true
+        }
+      )
+
       run_id = result[:run_id] || result["run_id"]
+      inc = nil
       if run_id && shard
-        # Best-effort attach to most recent active incident
         if (inc = Incident.active.where(shard: shard).order(created_at: :desc).first)
           Xyops::EventIngestor.new.attach_remediation!(incident: inc, remediation_run_external_id: run_id)
         end
 
-        # Also try to attach a post-remediation snapshot for proof
         begin
           snap = @client.capture_snapshot(server_id: (params[:server] || "print-worker-02"), context: { after: "remediation", run_id: run_id })
-          XyopsJobLink.create!(
-            incident: inc,
-            xyops_snapshot_id: snap[:id],
-            role: "remediation",
-            details: { post_remediation: true }
-          ) if snap[:id] && inc
+          if snap[:id] && inc
+            XyopsJobLink.create!(
+              incident: inc,
+              xyops_snapshot_id: snap[:id],
+              role: "remediation",
+              details: { post_remediation: true }
+            )
+          end
         rescue StandardError
           # snapshot optional
         end
 
-        # For the demo closed-loop: after successful remediation, inject a "clean" recent stat so short-window re-eval sees recovery (gate reopens reliably for the story)
         if demo_mode? || result[:status] == "completed"
           begin
             JobStat.create!(
@@ -137,13 +117,40 @@ module Xyops
         end
       end
 
-      result.merge(audit_log_id: audit_id, approval_required: false)
+      result.merge(audit_log_id: audit.id, approval_required: false)
     end
-
-
 
     def demo_mode?
       @client.stub_mode?
+    end
+
+    private
+
+    def execute_client!(shard, workflow_name, params)
+      @client.trigger_remediation!(
+        workflow: workflow_name,
+        payload: params.merge(shard: shard.name, approval_token: @actor)
+      )
+    rescue StandardError
+      record_audit!(
+        shard,
+        "xyops_remediation_failed",
+        "Remediation client failed for #{workflow_name}",
+        { xyops: true, workflow: workflow_name, status: "error" }
+      )
+      raise ExecutionError, "remediation execution failed"
+    end
+
+    def record_audit!(shard, action, justification, metadata)
+      raise AuditLog::PersistenceError, "audit requires a persisted shard" unless shard.is_a?(Shard) && shard.persisted?
+
+      AuditLog.record!(
+        shard: shard,
+        actor: @actor,
+        action: action,
+        justification: justification,
+        metadata: metadata
+      )
     end
   end
 end

@@ -78,7 +78,7 @@ flowchart TB
 
 1. **Gate is the source of truth.** `POST /api/release-gate/check` is the only path CI calls. It must be deterministic given the same inputs.
 2. **Chaos is opt-in.** Chaos endpoints and the `chaos_orchestrator` agent require `ALLOW_DEMO_ENDPOINTS=true` or development mode. Never auto-enable in production.
-3. **Record an audit row for privileged mutations.** `release-gate/override`, `chaos/*`, `agents/:name/toggle`, `agents/:name/run`, `incidents/*` mutations, and `evaluate` call the audit helper. Successful writes capture actor, method, path, IP, and timestamp. The helper logs an insert failure and continues.
+3. **Record an audit row for privileged mutations.** `release-gate/override`, `chaos/*`, `agents/:name/toggle`, `agents/:name/run`, `incidents/*` mutations, and `evaluate` call the audit helper inside the same database transaction as the write. Successful writes capture actor, method, path, IP, and timestamp. If the audit row cannot be persisted, the transaction rolls back and the API returns `audit_unavailable` (HTTP 503). Each row is HMAC-signed and hash-chained per shard. `AuditLog.chain_intact?` fails when a stored field, signature, predecessor, or sequence gap changes.
 4. **Token-guarded mutations.** Outside of development/demo, privileged endpoints require `X-CELLGUARD-TOKEN`. `GET` endpoints (`healthz`, `readyz`, `status`, `release-gate/check`, `agents/status`, `agents/activity`) are public.
 5. **No raw exception leakage.** All API errors return structured JSON (`{ error, message }`). Production never echoes exception messages.
 
@@ -115,6 +115,7 @@ The four canonical agents are the API and persistence contract (`agent_execution
 | `REDIS_URL` | Redis connection string (Sidekiq + ActionCable) |
 | `SECRET_KEY_BASE` | Rails secret key |
 | `GIT_SHA` | Deployed commit SHA (logged in audit trail) |
+| `CELLGUARD_AUDIT_HMAC_KEY` | Optional dedicated HMAC key (at least 32 bytes) for audit signatures. When unset, the key is derived from `SECRET_KEY_BASE`. |
 
 ### Per-agent toggles (env default, DB override via `agent_configs`)
 

@@ -1,8 +1,8 @@
 # CellGuard
 
-CellGuard evaluates job failures and error budgets, then tells a deployment caller whether a release can proceed.
+CellGuard evaluates job failures and error budgets, then allows or blocks a release.
 
-**Maturity:** Local Rails prototype with a PostgreSQL-backed xyOps simulator. The gate returns a policy decision; the caller enforces it.
+**Maturity:** Local Rails prototype with a PostgreSQL-backed xyOps simulator. The gate returns a policy decision, and `ReleaseDeployer` enforces it against a disposable local container.
 
 ## 60-second quickstart
 
@@ -28,6 +28,8 @@ For first-time installation and the interactive dashboard, follow [CONTRIBUTING.
 
 Inspect `artifacts/latest/proof.json` for the outcome of each executed step. The Gate Proof workflow publishes this file on pull requests.
 
+`make deploy-proof` deploys two revisions into a disposable local container, locks the gate, proves the next revision is refused, rolls the container back, then deploys again after fresh healthy observations reopen the gate. The Deploy workflow runs this on pull requests. It needs Docker and `/bin/busybox` (`busybox-static`). No registry pull or paid infrastructure is required.
+
 ## Architecture
 
 ```mermaid
@@ -47,9 +49,10 @@ The gate request reads the current budget, refreshing stale evaluations. Evaluat
 ## Limitations
 
 - The proof uses synthetic observations. It measures gate behavior, not recovery time on physical equipment.
-- Audit rows are ordinary PostgreSQL records. Database writers can update or remove them. Some write failures are logged and the request continues.
-- Scheduled agent dispatch requires a Sidekiq worker and Redis. Chaos is disabled by default. The proof invokes the simulator directly and does not partition a host or run a destructive drill.
-- Hosting and operating a deployment can incur costs. CI exercises the local configuration; deployment to a particular cloud provider is a separate integration.
+- Audit rows are HMAC-signed and hash-chained in PostgreSQL. A changed field or a missing row fails verification. The database does not run a separate immutable ledger, and a superuser can still delete rows.
+- Critical audit insert failures roll the privileged write back and return HTTP 503. The request does not report success without a stored audit row.
+- Scheduled agent dispatch requires a Sidekiq worker and Redis. The worker test runs all four agents through `AgentRunJob` without waiting for the 60-second clock. Chaos is disabled by default. The proof does not partition a host or run a destructive drill.
+- The disposable deploy proof uses a local container. Hosting that container in a paid cloud account is a separate integration.
 
 ## Contributing
 

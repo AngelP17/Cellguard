@@ -118,6 +118,23 @@ make gameday
 
 **Acceptance:** gate transitions from `200` to `423` and back within the script. The `make gameday` target exits `0`.
 
+## 4b. Disposable deploy proof
+
+Requires Docker and `/bin/busybox` (`busybox-static`). The target is a local container imported from that binary. It does not pull an image or use a paid account.
+
+```bash
+make deploy-proof
+```
+
+**Expected sequence:**
+1. Gate is open and revisions `rev-a` and `rev-b` start as containers
+2. Injected failures lock the gate
+3. Revision `rev-c` is refused and the running container id does not change
+4. Rollback restores `rev-a` while the gate stays locked
+5. Fresh healthy observations reopen the gate and `rev-d` is deployed
+
+**Acceptance:** `make deploy-proof` exits `0`.
+
 ## 5. UI smoke
 
 ```bash

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.1].define(version: 2026_06_03_214644) do
+ActiveRecord::Schema[7.1].define(version: 2026_12_04_153000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "plpgsql"
 
@@ -51,8 +51,13 @@ ActiveRecord::Schema[7.1].define(version: 2026_06_03_214644) do
     t.jsonb "metadata", default: {}, null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.integer "sequence", null: false
+    t.string "prev_digest", default: "", null: false
+    t.string "record_digest", null: false
+    t.string "signature", null: false
     t.index ["action"], name: "index_audit_logs_on_action"
     t.index ["created_at"], name: "index_audit_logs_on_created_at"
+    t.index ["shard_id", "sequence"], name: "index_audit_logs_on_shard_id_and_sequence", unique: true
     t.index ["shard_id"], name: "index_audit_logs_on_shard_id"
   end
 

@@ -12,13 +12,15 @@ module Api
       require_admin_token!
 
       incident = Incident.find(params[:id])
-      incident.update!(status: "acknowledged")
-      audit_request!(
+      previous = incident.status
+      with_audited_mutation(
         action: "incident_acknowledged",
         shard: incident.shard,
         justification: "Incident #{incident.id} acknowledged",
-        metadata: { incident_id: incident.id, previous_status: incident.status_before_last_save }
-      )
+        metadata: { incident_id: incident.id, previous_status: previous }
+      ) do
+        incident.update!(status: "acknowledged")
+      end
       render json: { status: "acknowledged", incident: incident.as_json }
     end
 
@@ -26,13 +28,15 @@ module Api
       require_admin_token!
 
       incident = Incident.find(params[:id])
-      incident.update!(status: "resolved")
-      audit_request!(
+      previous = incident.status
+      with_audited_mutation(
         action: "incident_resolved",
         shard: incident.shard,
         justification: "Incident #{incident.id} resolved",
-        metadata: { incident_id: incident.id, previous_status: incident.status_before_last_save }
-      )
+        metadata: { incident_id: incident.id, previous_status: previous }
+      ) do
+        incident.update!(status: "resolved")
+      end
       render json: { status: "resolved", incident: incident.as_json }
     end
 
@@ -40,13 +44,15 @@ module Api
       require_admin_token!
 
       incident = Incident.find(params[:id])
-      incident.update!(status: "escalated")
-      audit_request!(
+      previous = incident.status
+      with_audited_mutation(
         action: "incident_escalated",
         shard: incident.shard,
         justification: params[:reason].presence || "Incident #{incident.id} escalated",
-        metadata: { incident_id: incident.id, previous_status: incident.status_before_last_save }
-      )
+        metadata: { incident_id: incident.id, previous_status: previous }
+      ) do
+        incident.update!(status: "escalated")
+      end
       render json: { status: "escalated", incident: incident.as_json }
     end
 
@@ -65,14 +71,14 @@ module Api
         created_at: Time.current.iso8601
       }
       context["notes"] = notes
-      incident.update!(context: context)
-
-      audit_request!(
+      with_audited_mutation(
         action: "incident_note_added",
         shard: incident.shard,
         justification: "Note added to incident #{incident.id}",
         metadata: { incident_id: incident.id, note_length: note_text.length }
-      )
+      ) do
+        incident.update!(context: context)
+      end
 
       render json: { status: "note_added", incident: incident.as_json }
     end
