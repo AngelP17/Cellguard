@@ -42,18 +42,26 @@ class AuditLogTest < ActiveSupport::TestCase
       actor: "operator",
       action: "annotated",
       justification: "First line\nSecond line",
-      metadata: { z: ["two", "three"], a: 1 }
+      metadata: { z: ["two", "three"], a: Date.new(2026, 12, 4) }
     ).reload
 
     ts = row.created_at.to_time.getutc.iso8601(6)
     encoded = JSON.generate([
       "cellguard.audit.record.v1",
       1, @shard.id, "operator", "annotated", "First line\nSecond line", "",
-      { "a" => 1, "z" => ["two", "three"] }, ts
+      { "a" => "2026-12-04", "z" => ["two", "three"] }, ts
     ])
     assert_equal Digest::SHA256.hexdigest(encoded), row.record_digest
     assert row.authentic?
     assert AuditLog.chain_intact?(@shard)
+  end
+
+  test "a configured key shorter than the minimum is rejected" do
+    ENV["CELLGUARD_AUDIT_HMAC_KEY"] = "short"
+    assert_raises(AuditLog::PersistenceError) do
+      AuditLog.record!(shard: @shard, actor: "operator", action: "recorded", justification: "checked")
+    end
+    assert_empty @shard.audit_logs
   end
 
   test "a different signing key fails verification" do

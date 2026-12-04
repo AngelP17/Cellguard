@@ -30,13 +30,17 @@ class AuditLog < ApplicationRecord
 
   def self.signing_key
     configured = ENV["CELLGUARD_AUDIT_HMAC_KEY"].to_s
-    return configured if configured.bytesize >= 32
+    unless configured.empty?
+      raise PersistenceError, "audit signing key must be at least 32 bytes" if configured.bytesize < 32
+
+      return configured
+    end
 
     seed = Rails.application.secret_key_base.to_s
     seed = ENV["SECRET_KEY_BASE"].to_s if seed.empty?
     raise PersistenceError, "audit signing key is not configured" if seed.empty?
 
-    OpenSSL::HMAC.digest("SHA256", "cellguard.audit.v1", seed)
+    OpenSSL::HMAC.digest("SHA256", seed, "cellguard.audit.key.v1")
   end
 
   def self.chain_intact?(shard)
@@ -79,8 +83,10 @@ class AuditLog < ApplicationRecord
       value.each_with_object({}) { |(key, item), acc| acc[key.to_s] = normalize(item) }.sort.to_h
     when Array
       value.map { |item| normalize(item) }
-    when Time, ActiveSupport::TimeWithZone, DateTime, Date
+    when Time, ActiveSupport::TimeWithZone, DateTime
       value.iso8601(6)
+    when Date
+      value.iso8601
     when BigDecimal
       value.to_s("F")
     else

@@ -43,7 +43,7 @@ flowchart LR
 | `RAILS_LOG_TO_STDOUT` | recommended | Set to `true` for log aggregation |
 | `RAILS_SERVE_STATIC_FILES` | recommended | Set to `true` behind a CDN/reverse proxy |
 | `GIT_SHA` | recommended | Set to the deployed commit SHA for audit trail |
-| `CELLGUARD_AUDIT_HMAC_KEY` | recommended in production | HMAC key for audit signatures, at least 32 bytes. When unset, signatures are derived from `SECRET_KEY_BASE`, so rotating that secret changes audit verification |
+| `CELLGUARD_AUDIT_HMAC_KEY` | recommended in production | HMAC key for audit signatures, at least 32 bytes. A nonempty short value is rejected. When unset, the audit key is derived from `SECRET_KEY_BASE`, so rotating that secret changes audit verification |
 | `CELLGUARD_AGENTS_ENABLED` | optional | Master switch for autonomous agents (`true` / `false`) |
 | `CELLGUARD_AGENT_EXECUTION_INTERVAL_SECONDS` | optional | Scheduler tick interval (default 60) |
 | `CELLGUARD_BUDGET_GUARD_ENABLED` | optional | Enable `budget_guard` agent (default `true`) |
