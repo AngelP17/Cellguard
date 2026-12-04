@@ -23,11 +23,11 @@ module Deployment
         destination = File.join(dir, "busybox")
         FileUtils.cp(busybox, destination)
         File.chmod(0o755, destination)
-        tar, status = Open3.capture2("tar", "-C", dir, "-cf", "-", "busybox")
+        archive = File.join(dir, "image.tar")
+        _out, status = Open3.capture2("tar", "-C", dir, "-cf", archive, "busybox")
         raise Error, "failed to pack the disposable image" unless status.success?
 
-        tar.force_encoding(Encoding::ASCII_8BIT)
-        _out, import = Open3.capture2("docker", "import", "-", IMAGE, stdin_data: tar)
+        _out, import = Open3.capture2("docker", "import", archive, IMAGE)
         raise Error, "docker import failed" unless import.success?
       end
       IMAGE
