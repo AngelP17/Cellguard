@@ -343,14 +343,18 @@ module Agents
 
       # In demo mode, explicitly "recover" the gate for the clean 11-step story (real recovery would come from new low job_stats + no recent xyops failures)
       if runner.demo_mode? && budget && !budget.release_gate_open?
-        budget.update!(
-          budget_consumed: 0.01,
-          budget_remaining: 0.99,
-          current_burn_rate: 0.2,
-          release_gate_open: true,
-          violation_started_at: nil,
-          evaluated_at: Time.current
-        )
+        shard.transaction do
+          shard.lock_budget_state!
+          budget.reload
+          budget.update!(
+            budget_consumed: 0.01,
+            budget_remaining: 0.99,
+            current_burn_rate: 0.2,
+            release_gate_open: true,
+            violation_started_at: nil,
+            evaluated_at: Time.current
+          )
+        end
       end
 
       record_action!(:xyops_remediation_executed, {

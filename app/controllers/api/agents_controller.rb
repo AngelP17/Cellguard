@@ -27,16 +27,16 @@ module Api
       agent_name = params.fetch(:name)
       shard_name = params.fetch(:shard, "shard-default")
 
-      result = AgentScheduler.run_agent_on_shard(agent_name, shard_name)
-      broadcast_status_update!
-
       shard = Shard.find_by(name: shard_name)
-      audit_request!(
+      result = with_audited_mutation(
         action: "agent_run",
         shard: shard,
         justification: "Manual agent run: #{agent_name} on #{shard_name}",
-        metadata: { agent: agent_name, executed: !result.nil? }
-      )
+        metadata: { agent: agent_name }
+      ) do
+        AgentScheduler.run_agent_on_shard(agent_name, shard_name)
+      end
+      broadcast_status_update!
 
       if result
         render json: {
@@ -62,26 +62,30 @@ module Api
       async = async_run_all?
 
       if async
-        jobs = AgentScheduler.run_all_parallel
-        audit_request!(
+        jobs = nil
+        with_audited_mutation(
           action: "agent_run_all",
           shard: Shard.find_by(name: "shard-default"),
           justification: "Manual async fanout run",
-          metadata: { enqueued: jobs.length }
-        )
+          metadata: { mode: "async" }
+        ) do
+          jobs = AgentScheduler.run_all_parallel
+        end
         render json: {
           mode: "async",
           enqueued: jobs.length,
           jobs: jobs
         }
       else
-        results = AgentScheduler.run_all
-        audit_request!(
+        results = nil
+        with_audited_mutation(
           action: "agent_run_all",
           shard: Shard.find_by(name: "shard-default"),
           justification: "Manual sync fanout run",
-          metadata: { executed: results.length }
-        )
+          metadata: { mode: "sync" }
+        ) do
+          results = AgentScheduler.run_all
+        end
         render json: {
           mode: "sync",
           executed: results.length,
@@ -96,9 +100,17 @@ module Api
 
       agent_name = params.fetch(:name)
       enabled = ActiveModel::Type::Boolean.new.cast(params.fetch(:enabled))
+      effective_enabled = nil
 
-      AgentConfig.toggle!(agent_name, enabled)
-      effective_enabled = AgentConfig.enabled?(agent_name)
+      with_audited_mutation(
+        action: "agent_toggle",
+        shard: Shard.find_by(name: "shard-default"),
+        justification: "Toggle agent: #{agent_name} -> #{enabled}",
+        metadata: { agent: agent_name, enabled: enabled }
+      ) do
+        AgentConfig.toggle!(agent_name, enabled)
+        effective_enabled = AgentConfig.enabled?(agent_name)
+      end
 
       ActionCable.server.broadcast("agent_activity", {
         type: "agent_toggled",
@@ -106,13 +118,6 @@ module Api
         enabled: effective_enabled
       })
       broadcast_status_update!
-
-      audit_request!(
-        action: "agent_toggle",
-        shard: Shard.find_by(name: "shard-default"),
-        justification: "Toggle agent: #{agent_name} -> #{effective_enabled}",
-        metadata: { agent: agent_name, enabled: effective_enabled }
-      )
 
       render json: {
         agent: agent_name,

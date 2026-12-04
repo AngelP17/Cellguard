@@ -11,10 +11,7 @@ module Api
 
     def check
       shard = Shard.find_or_create_by!(name: params.fetch(:shard))
-      budget = shard.error_budget || shard.create_error_budget!(slo_target: 0.999, window_days: 30, window_start: Time.current)
-
-      BudgetEvaluator.new.evaluate!(shard: shard) if budget.evaluated_at.nil? || budget.evaluated_at < 2.minutes.ago
-      budget.reload
+      budget = ReleaseGate.budget_for!(shard)
 
       body = {
         allowed: budget.release_gate_open,
@@ -52,12 +49,12 @@ module Api
         raise ActionController::BadRequest, "actor required" if actor.empty?
         raise ActionController::BadRequest, "justification required" if justification.empty?
 
-        audit_request!(
+        with_audited_mutation(
           action: "override_gate",
           shard: shard,
           justification: justification,
           metadata: { actor: actor }
-        )
+        ) { true }
 
         render json: { status: "override_recorded", shard: shard.name }
       end

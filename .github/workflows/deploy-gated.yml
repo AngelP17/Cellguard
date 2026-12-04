@@ -1,17 +1,46 @@
 name: Deploy (Gated by Release Policy)
 
 on:
-  workflow_run:
-    workflows: ["Gate Proof (Local Stack)"]
-    types:
-      - completed
+  push:
+    branches: ["main"]
+  pull_request:
 
 jobs:
   deploy:
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: cellguard_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      RAILS_ENV: test
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/cellguard_test
+      ALLOW_DEMO_ENDPOINTS: "true"
+      CLASSIFIER_STUB: "true"
+      RAILS_LOG_TO_STDOUT: "true"
+
     steps:
-      - name: Deploy placeholder
-        run: |
-          echo "Gate Proof passed"
-          echo "Deploy pipeline allowed by release policy proof."
+      - uses: actions/checkout@v4
+
+      - name: Install disposable container runtime
+        run: sudo apt-get update && sudo apt-get install -y busybox-static
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+          bundler-cache: true
+
+      - name: Prove a denied gate blocks the container and rollback recovers
+        run: make deploy-proof

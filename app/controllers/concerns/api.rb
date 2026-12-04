@@ -87,20 +87,38 @@ module Api
   module RequestAudit
     extend ActiveSupport::Concern
 
+    included do
+      rescue_from AuditLog::PersistenceError, with: :render_audit_persistence_failure
+    end
+
     private
 
+    # Privileged mutations call this inside the same transaction as the write.
+    # A persistence failure raises and the transaction rolls the write back.
     def audit_request!(action:, shard: nil, justification: nil, metadata: {})
-      return unless shard.is_a?(Shard) || (shard.respond_to?(:name) && shard.name.present?)
-
-      AuditLog.create!(
+      AuditLog.record!(
         shard: shard,
         actor: request_actor,
         action: action,
         justification: justification || "#{request.method} #{request.path}",
-        metadata: audit_metadata.merge(metadata)
+        metadata: audit_metadata.merge(metadata || {})
       )
-    rescue StandardError => e
-      Rails.logger.warn("[RequestAudit] Failed to record audit: #{e.message}")
+    end
+
+    def with_audited_mutation(action:, shard:, justification: nil, metadata: {})
+      outcome = nil
+      ActiveRecord::Base.transaction do
+        audit_request!(action: action, shard: shard, justification: justification, metadata: metadata)
+        outcome = yield
+      end
+      outcome
+    end
+
+    def render_audit_persistence_failure(_error)
+      render json: {
+        error: "audit_unavailable",
+        message: "The operation was rejected because the audit record could not be persisted."
+      }, status: :service_unavailable
     end
 
     def request_actor

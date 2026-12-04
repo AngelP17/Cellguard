@@ -2,6 +2,16 @@
 
 class BudgetEvaluator
   def evaluate!(shard:)
+    # Keep both row locks until the decision is written even outside API transactions.
+    Shard.transaction do
+      shard.lock_budget_state!
+      evaluate_locked!(shard)
+    end
+  end
+
+  private
+
+  def evaluate_locked!(shard)
     budget = shard.error_budget || shard.create_error_budget!(
       slo_target: 0.999,
       window_days: 30,
@@ -27,23 +37,25 @@ class BudgetEvaluator
     xyops_penalty = 0.0
     recent_failed_runs = 0
     begin
-      Xyops::Simulator.seed_workflows! if defined?(Xyops::Simulator)
-      recent_runs = XyopsWorkflowRun.failed.where("started_at >= ?", 30.minutes.ago)
-      recent_failed_runs = recent_runs.count
+      Shard.transaction(requires_new: true) do
+        Xyops::Simulator.seed_workflows! if defined?(Xyops::Simulator)
+        recent_runs = XyopsWorkflowRun.failed.where("started_at >= ?", 30.minutes.ago)
+        recent_failed_runs = recent_runs.count
 
-      recent_remed_success = XyopsWorkflowRun.where(status: "succeeded")
-                                             .where("started_at >= ?", 10.minutes.ago)
-                                             .where("context->>'remediation_for' IS NOT NULL OR context->>'remediation' IS NOT NULL").exists?
+        recent_remed_success = XyopsWorkflowRun.where(status: "succeeded")
+                                               .where("started_at >= ?", 10.minutes.ago)
+                                               .where("context->>'remediation_for' IS NOT NULL OR context->>'remediation' IS NOT NULL").exists?
 
-      if recent_failed_runs > 0 && !recent_remed_success
-        # Each critical xyops failure adds a meaningful penalty (demo tuned to reliably cross 1.0 burn)
-        xyops_penalty = [0.18 * recent_failed_runs, 0.55].min
+        if recent_failed_runs > 0 && !recent_remed_success
+          # Each critical xyops failure adds a meaningful penalty (demo tuned to reliably cross 1.0 burn)
+          xyops_penalty = [0.18 * recent_failed_runs, 0.55].min
+        end
+        # Also pull any active critical alerts from the fabric (forgiven if remediation just succeeded)
+        crit_alerts = XyopsAlert.critical.active.where("fired_at >= ?", 20.minutes.ago).count
+        xyops_penalty += 0.12 if crit_alerts > 0 && !recent_remed_success
       end
-      # Also pull any active critical alerts from the fabric (forgiven if remediation just succeeded)
-      crit_alerts = XyopsAlert.critical.active.where("fired_at >= ?", 20.minutes.ago).count
-      xyops_penalty += 0.12 if crit_alerts > 0 && !recent_remed_success
     rescue StandardError
-      # Simulator not present or tables missing in some envs - fail closed (no penalty)
+      # A missing optional simulator signal must not abort the budget transaction.
       xyops_penalty = 0.0
     end
 
@@ -113,33 +125,35 @@ class BudgetEvaluator
     # On transition to locked, capture rich xyops evidence snapshot + create linked incident
     if !gate_open && was_open
       begin
-        Xyops::Simulator.seed_workflows!
-        snap = Xyops::Simulator.capture_snapshot(server_id: "print-worker-02", context: { reason: "gate_lock", burn_rate: burn_rate.round(2) })
+        Shard.transaction(requires_new: true) do
+          Xyops::Simulator.seed_workflows!
+          snap = Xyops::Simulator.capture_snapshot(server_id: "print-worker-02", context: { reason: "gate_lock", burn_rate: burn_rate.round(2) })
 
-        ingestor = Xyops::EventIngestor.new
-        inc = ingestor.ingest_degradation!(shard_name: shard.name)
+          ingestor = Xyops::EventIngestor.new
+          inc = ingestor.ingest_degradation!(shard_name: shard.name)
 
-        # Link the snapshot and any recent failed run directly to the budget record for audit credibility
-        failed_run = XyopsWorkflowRun.failed.order(started_at: :desc).first
-        if failed_run
-          XyopsJobLink.create!(
-            error_budget: budget,
-            xyops_workflow_run_id: failed_run.id,
-            role: "evidence",
-            details: { gate_locked_at: Time.current.iso8601, burn_rate: burn_rate.round(4) }
-          )
+          # Link the snapshot and any recent failed run directly to the budget record for audit credibility
+          failed_run = XyopsWorkflowRun.failed.order(started_at: :desc).first
+          if failed_run
+            XyopsJobLink.create!(
+              error_budget: budget,
+              xyops_workflow_run_id: failed_run.id,
+              role: "evidence",
+              details: { gate_locked_at: Time.current.iso8601, burn_rate: burn_rate.round(4) }
+            )
+          end
+          if snap[:id]
+            XyopsJobLink.create!(
+              error_budget: budget,
+              xyops_snapshot_id: snap[:id],
+              role: "evidence",
+              details: { captured_on_lock: true }
+            )
+          end
+
+          # Also ensure the incident knows about the gate decision
+          inc&.update!(context: (inc.context || {}).merge("gate_locked" => true, "burn_rate" => burn_rate.round(4)))
         end
-        if snap[:id]
-          XyopsJobLink.create!(
-            error_budget: budget,
-            xyops_snapshot_id: snap[:id],
-            role: "evidence",
-            details: { captured_on_lock: true }
-          )
-        end
-
-        # Also ensure the incident knows about the gate decision
-        inc&.update!(context: (inc.context || {}).merge("gate_locked" => true, "burn_rate" => burn_rate.round(4)))
       rescue StandardError => e
         Rails.logger.warn("[BudgetEvaluator] xyops evidence capture on lock failed: #{e.message}")
       end

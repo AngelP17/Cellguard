@@ -1,6 +1,6 @@
 # Contributing
 
-Use Ruby 3.3.x with Bundler, PostgreSQL 16 or newer and Redis 7 or newer. The UI is served by Rails. Node.js and npm are needed for browser capture, and Go 1.22 or newer is needed to work on the separate Go services.
+Use Ruby 3.3.x with Bundler, PostgreSQL 16 or newer and Redis 7 or newer. The UI is served by Rails. Node.js and npm are needed for browser capture, and Go 1.22 or newer is needed to work on the separate Go services. The disposable deploy proof also needs Docker and `busybox-static` (`/bin/busybox`).
 
 ## First checkout
 
