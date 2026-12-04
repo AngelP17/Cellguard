@@ -35,6 +35,13 @@ class ReleaseDeployer
     end
 
     previous = @target.current_revision
+    intent = AuditLog.record!(
+      shard: @shard,
+      actor: @actor,
+      action: "deployment_requested",
+      justification: "Requested deployment of #{revision}",
+      metadata: { revision: revision, previous_revision: previous }
+    )
     @target.apply!(revision)
     begin
       AuditLog.record!(
@@ -42,7 +49,7 @@ class ReleaseDeployer
         actor: @actor,
         action: "deployment_applied",
         justification: "Deployed #{revision}",
-        metadata: { revision: revision, previous_revision: previous }
+        metadata: { revision: revision, previous_revision: previous, intent_id: intent.id }
       )
     rescue AuditLog::PersistenceError
       compensate!(previous)
@@ -52,6 +59,8 @@ class ReleaseDeployer
   end
 
   def rollback!
+    # Emergency recovery must remain possible when audit storage is unavailable.
+    # If recording its outcome fails, the error cannot undo the Docker operation.
     restored = @target.rollback!
     AuditLog.record!(
       shard: @shard,

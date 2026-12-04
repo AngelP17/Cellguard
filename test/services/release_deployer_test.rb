@@ -31,13 +31,41 @@ class ReleaseDeployerTest < ActiveSupport::TestCase
     assert AuditLog.chain_intact?(@shard)
   end
 
-  test "an audit failure removes a revision that was just applied" do
+  test "an unavailable audit store blocks a new apply before the target is mutated" do
     AuditLog.stub(:record!, ->(**) { raise AuditLog::PersistenceError, "disk full" }) do
       assert_raises(AuditLog::PersistenceError) { @deployer.apply!("rev-a") }
     end
 
     assert_nil @target.current_revision
+    assert_empty @target.events
+  end
+
+  test "an outcome audit failure compensates a revision that was just applied" do
+    record = AuditLog.method(:record!)
+    AuditLog.stub(:record!, lambda { |**attrs|
+      raise AuditLog::PersistenceError, "disk full" if attrs.fetch(:action) == "deployment_applied"
+
+      assert_empty @target.events
+      record.call(**attrs)
+    }) do
+      assert_raises(AuditLog::PersistenceError) { @deployer.apply!("rev-a") }
+    end
+
+    assert_nil @target.current_revision
     assert_equal [[:apply, "rev-a"], [:remove]], @target.events
+    assert @shard.audit_logs.exists?(action: "deployment_requested")
+  end
+
+  test "emergency rollback still restores service if the outcome audit is unavailable" do
+    @deployer.apply!("rev-a")
+    @deployer.apply!("rev-b")
+
+    AuditLog.stub(:record!, ->(**) { raise AuditLog::PersistenceError, "disk full" }) do
+      assert_raises(AuditLog::PersistenceError) { @deployer.rollback! }
+    end
+
+    assert_equal "rev-a", @target.current_revision
+    assert_equal [:rollback], @target.events.last
   end
 
   class MemoryTarget

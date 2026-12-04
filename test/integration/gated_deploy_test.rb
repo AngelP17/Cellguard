@@ -66,7 +66,7 @@ class GatedDeployTest < ActionDispatch::IntegrationTest
     @deployer.apply!("rev-d")
     assert_equal "rev-d", @target.running_revision
     assert @target.running?
-    %w[deployment_applied deployment_denied deployment_rolled_back].each do |action|
+    %w[deployment_requested deployment_applied deployment_denied deployment_rolled_back].each do |action|
       assert @shard.audit_logs.where(action: action).exists?, "missing #{action}"
     end
     assert @shard.audit_logs.all?(&:authentic?)

@@ -133,7 +133,7 @@ make deploy-proof
 4. Rollback restores `rev-a` while the gate stays locked
 5. Fresh healthy observations reopen the gate and `rev-d` is deployed
 
-**Acceptance:** `make deploy-proof` exits `0`. This is a serial, disposable-container proof. Gate evaluation and Docker mutations are not one transaction. A failed deployment audit triggers best-effort compensation, which can itself fail; a rollback can also succeed before its audit insert fails. This is not a claim of cross-system atomicity.
+**Acceptance:** `make deploy-proof` exits `0`. This is a serial, disposable-container proof. Applying a revision writes an audit intent before invoking Docker. An unavailable audit store blocks that apply. Gate evaluation, audit writes and Docker mutations are not one transaction. A failed deployment audit triggers best-effort compensation, which can itself fail; emergency rollback deliberately remains available during an audit outage and can succeed before its audit insert fails. This is not a claim of cross-system atomicity.
 
 ## 5. UI smoke
 
