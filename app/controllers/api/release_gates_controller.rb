@@ -67,13 +67,15 @@ module Api
 
     def build_xyops_evidence(shard)
       # DB-backed evidence for API 423 (requirement).
-      link = XyopsJobLink.where(incident: Incident.where(shard: shard).active)
+      links = XyopsJobLink.where(incident: Incident.where(shard: shard).active)
                          .or(XyopsJobLink.where(error_budget: shard.error_budget))
-                         .order(created_at: :desc).first
+                         .order(created_at: :desc)
 
-      run = (link ? link.workflow_run : nil) || XyopsWorkflowRun.failed.order(started_at: :desc).first
-      al  = (link ? link.alert : nil) || XyopsAlert.critical.active.order(fired_at: :desc).first
-      sn  = (link ? link.snapshot : nil) || XyopsSnapshot.order(captured_at: :desc).first
+      # Missing evidence stays missing. A different shard's telemetry must not
+      # be returned as evidence for the current release decision.
+      run = links.where.not(xyops_workflow_run_id: nil).first&.workflow_run
+      al  = links.where.not(xyops_alert_id: nil).first&.alert
+      sn  = links.where.not(xyops_snapshot_id: nil).first&.snapshot
 
       snapshot_hash = if sn
         {
