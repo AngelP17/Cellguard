@@ -149,6 +149,7 @@ class AuditLog < ApplicationRecord
   def lock_chain!
     return unless self.class.connection.adapter_name.match?(/postgres/i)
 
+    shard.lock_budget_state!
     self.class.connection.execute("SELECT pg_advisory_xact_lock(8142001, #{shard_id.to_i})")
   end
 

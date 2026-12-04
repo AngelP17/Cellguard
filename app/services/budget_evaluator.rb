@@ -2,6 +2,7 @@
 
 class BudgetEvaluator
   def evaluate!(shard:)
+    shard.lock_budget_state!
     budget = shard.error_budget || shard.create_error_budget!(
       slo_target: 0.999,
       window_days: 30,

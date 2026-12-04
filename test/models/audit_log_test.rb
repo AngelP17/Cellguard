@@ -73,6 +73,25 @@ class AuditLogTest < ActiveSupport::TestCase
     refute row.reload.authentic?
   end
 
+  test "a shifted timestamp or a newline field boundary fails verification" do
+    row = AuditLog.record!(
+      shard: @shard,
+      actor: "operator",
+      action: "incident_resolved",
+      justification: "approved\nby ops",
+      metadata: { source: "test" }
+    )
+    assert row.reload.authentic?
+    signed_at = row.created_at
+
+    row.update_columns(created_at: 2.days.ago)
+    refute AuditLog.find(row.id).authentic?
+
+    row.update_columns(created_at: signed_at, action: "incident_resolved\napproved", justification: "by ops")
+    refute AuditLog.find(row.id).authentic?
+    refute AuditLog.chain_intact?(@shard)
+  end
+
   test "deleting a middle record breaks the chain" do
     3.times do |index|
       AuditLog.record!(shard: @shard, actor: "operator", action: "step-#{index}", justification: "step", metadata: { index: index })
