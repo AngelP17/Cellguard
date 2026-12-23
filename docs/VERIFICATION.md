@@ -54,7 +54,7 @@ make go-classifier-test
 make go-agent-runner-test
 ```
 
-**Expected:** exit code `0` (no test files is acceptable; non-zero is not)
+**Expected:** exit code `0`, with `ok` for `internal/agents`, `internal/railsclient` and `internal/scheduler`
 
 ## 2. Boot the local stack
 
